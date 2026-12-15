@@ -96,6 +96,75 @@ async function writeDb(db) {
   });
 }
 
+async function insertAppointment(appointment) {
+  if (!useSupabase) {
+    const db = await readDb();
+    db.appointments.unshift(appointment);
+    await writeDb(db);
+    return;
+  }
+  await supabaseRequest("/rest/v1/appointments", {
+    method: "POST",
+    headers: { Prefer: "return=minimal" },
+    body: JSON.stringify(toRow(appointment))
+  });
+}
+
+async function updateAppointment(appointment) {
+  if (!useSupabase) {
+    const db = await readDb();
+    const index = db.appointments.findIndex(item => item.id === appointment.id);
+    if (index < 0) throw new Error("La solicitud no existe.");
+    db.appointments[index] = appointment;
+    await writeDb(db);
+    return;
+  }
+  const row = toRow(appointment);
+  delete row.id;
+  await supabaseRequest(`/rest/v1/appointments?id=eq.${encodeURIComponent(appointment.id)}`, {
+    method: "PATCH",
+    headers: { Prefer: "return=minimal" },
+    body: JSON.stringify(row)
+  });
+}
+
+async function uploadPrivateFile(appointmentId, filename, contentType, buffer) {
+  if (!useSupabase) throw new Error("El almacenamiento remoto no está configurado.");
+  const objectPath = `${appointmentId}/${filename}`;
+  await supabaseRequest(`/storage/v1/object/tattoo-private/${objectPath.split("/").map(encodeURIComponent).join("/")}`, {
+    method: "POST",
+    headers: { "Content-Type": contentType || "application/octet-stream", "x-upsert": "true" },
+    body: buffer
+  });
+  return objectPath;
+}
+
+async function downloadPrivateFile(objectPath) {
+  if (!useSupabase) throw new Error("El almacenamiento remoto no está configurado.");
+  const safePath = String(objectPath || "").split("/").map(encodeURIComponent).join("/");
+  const response = await fetch(`${SUPABASE_URL}/storage/v1/object/tattoo-private/${safePath}`, {
+    headers: headers()
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(`Supabase Storage ${response.status}: ${detail}`);
+  }
+  return {
+    buffer: Buffer.from(await response.arrayBuffer()),
+    contentType: response.headers.get("content-type") || "application/octet-stream"
+  };
+}
+
+async function checkSupabase() {
+  if (!useSupabase) return { configured: false, connected: false, error: "Supabase no está configurado." };
+  try {
+    await supabaseRequest("/rest/v1/appointments?select=id&limit=1");
+    return { configured: true, connected: true };
+  } catch (error) {
+    return { configured: true, connected: false, error: error.message };
+  }
+}
+
 async function migrateLocalDb() {
   await ensureLocalStore();
   const db = JSON.parse(await fsp.readFile(dbPath, "utf8"));
@@ -110,4 +179,4 @@ async function migrateLocalDb() {
   return { migrated: rows.length };
 }
 
-module.exports = { readDb, writeDb, migrateLocalDb, useSupabase };
+module.exports = { readDb, writeDb, insertAppointment, updateAppointment, uploadPrivateFile, downloadPrivateFile, checkSupabase, migrateLocalDb, useSupabase };
