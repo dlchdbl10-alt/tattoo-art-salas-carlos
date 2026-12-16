@@ -161,7 +161,15 @@ async function checkSupabase() {
     await supabaseRequest("/rest/v1/appointments?select=id&limit=1");
     return { configured: true, connected: true };
   } catch (error) {
-    return { configured: true, connected: false, error: error.message };
+    const cause = error.cause || {};
+    const details = [cause.code, cause.syscall, cause.hostname, cause.message]
+      .filter(Boolean)
+      .join(" | ");
+    return {
+      configured: true,
+      connected: false,
+      error: details ? `${error.message}: ${details}` : error.message
+    };
   }
 }
 
